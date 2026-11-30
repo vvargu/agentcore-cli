@@ -5,6 +5,7 @@ import type { InspectorDeps } from "../../../core/dev/inspector/types";
 import { rewriteOtelEndpointForContainer } from "../../../core/dev/otel/collector";
 import { findFreePort, resolveDevPort, resolveDevPorts } from "../../../core/dev/port";
 import { boxWorkloadPort, runsInBox } from "../../../core/project/templates/boxProfile";
+import { assertBoxProjectRuntimes } from "../../../core/project/boxValidation";
 import { projectSpecPath } from "../../../core/project/fsUtils";
 import type { V0DeployRunner } from "../../../core/project/legacy/deploy";
 import { DevSupervisor, type SupervisorConfig } from "../../../core/dev/supervisor";
@@ -383,6 +384,10 @@ async function runRuntimeDev({
             });
           }
         }
+
+        // A Box project supports only box runtimes, so stop, as build and deploy do, before the
+        // sync rewrites agentcore.json or a runtime starts with no box.
+        assertBoxProjectRuntimes({ ...project.spec, runtimes: input.runtimes }, project.rootPath);
 
         // Brings agentcore.json up to date with the code (build, runtimeVersion,
         // entrypoint), and stops before anything runs when a runtime's folder is

@@ -134,6 +134,23 @@ type HarnessOptions = {
   syncRuntimeBuilds?: "real" | ProjectManager["syncRuntimeBuilds"];
 };
 
+/**
+ * A Box project with the box runtime "orders" changed by `overrides`, in a new folder that has its
+ * local box profile unless `withProfile` is false.
+ */
+async function boxProject(
+  overrides: Partial<ProjectRuntime> = {},
+  withProfile = true,
+): Promise<Project> {
+  const root = await mkdtemp(join(tmpdir(), "dev-box-"));
+  if (withProfile) {
+    await mkdir(join(root, ".box", "orders", "local"), { recursive: true });
+    await writeFile(join(root, ".box", "orders", "local", "profile.toml"), "");
+  }
+  const boxed = project({ ...runtime("orders"), box: { version: "0.3.3" }, ...overrides });
+  return { ...boxed, rootPath: root, spec: { ...boxed.spec, projectType: "box" } };
+}
+
 function harness(options: HarnessOptions = {}) {
   const io = testIO();
   const ui = { starts: [] as { port?: number }[], opened: [] as string[], closed: 0 };
@@ -447,11 +464,41 @@ describe("project dev selection and dispatch", () => {
     await plain.run({ agent: "orders", port: 4567 });
     expect(plain.codeZip.inputs[0]).toMatchObject({ boxProject: false });
 
-    const boxed = project(runtime("orders"));
-    const box = harness({ project: { ...boxed, spec: { ...boxed.spec, projectType: "box" } } });
+    const box = harness({ project: await boxProject() });
     await box.run({ agent: "orders", port: 4567 });
     expect(box.codeZip.inputs[0]).toMatchObject({ boxProject: true });
   });
+
+  test.each([
+    [
+      "a runtime with no box.version",
+      { box: undefined },
+      true,
+      'runtime "orders" has no box.version in agentcore.json, but every runtime of a Box project',
+    ],
+    [
+      "a runtime with no profile.toml",
+      {},
+      false,
+      'runtime "orders" has no box profile: .box/orders/local/profile.toml does not exist. A Box ' +
+        "project supports only box runtimes",
+    ],
+    [
+      "a ContainerLocal runtime",
+      { build: "ContainerLocal", dockerfile: "Dockerfile" },
+      true,
+      'runtime "orders" has build ContainerLocal, but a Box project supports only box runtimes',
+    ],
+  ] as const)(
+    "refuses %s in a Box project, as build does, and starts nothing",
+    async (_, overrides, withProfile, message) => {
+      const subject = harness({ project: await boxProject(overrides, withProfile) });
+
+      await expect(subject.run({ agent: "orders", port: 4567 })).rejects.toThrow(message);
+      expect(subject.codeZip.inputs).toEqual([]);
+      expect(subject.container.inputs).toEqual([]);
+    },
+  );
 
   test("announces an automatically selected port", async () => {
     const checked: number[] = [];
