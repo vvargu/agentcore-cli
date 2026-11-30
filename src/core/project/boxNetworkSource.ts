@@ -26,6 +26,7 @@ import {
   runtimeRunsInBox,
 } from "./templates/boxProfile";
 import { readBoxGatewayTargets } from "./boxGatewayTargets";
+import { assertBoxRuntimesHaveProfiles } from "./boxValidation";
 import {
   boxGatewayOf,
   buildBoxNetwork,
@@ -170,30 +171,6 @@ function sharedTelemetryVariableFailures(
     }
     return failures;
   });
-}
-
-/**
- * Throws, naming each profile to create, when a runtime that runs its agent in a box has no local
- * box profile of its own: build has nothing to derive its AgentCore Runtime profile from.
- */
-function assertBoxRuntimesHaveProfiles(
-  projectRoot: string,
-  runtimes: readonly ProjectSpec["runtimes"][number][],
-): void {
-  const missing = runtimes.filter(
-    ({ name }) => !existsSync(boxLocalProfilePath(projectRoot, name)),
-  );
-  if (missing.length === 0) return;
-  throw new ProjectStateError(
-    missing
-      .map(
-        ({ name }) =>
-          `runtime "${name}" runs its agent in a box (it has box.version in agentcore.json), but ` +
-          `${boxLocalProfileFile(name)} does not exist. Create that box profile for the runtime, ` +
-          "or remove its box.version, then retry.",
-      )
-      .join("\n"),
-  );
 }
 
 /** By API key credential, the variable and the runtime of the first entry that takes it. */

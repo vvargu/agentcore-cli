@@ -500,9 +500,10 @@ describe("readBoxNetworks", () => {
 
     await expect(read).rejects.toBeInstanceOf(ProjectStateError);
     await expect(read).rejects.toThrow(
-      'runtime "second" runs its agent in a box (it has box.version in agentcore.json), but ' +
-        ".box/second/local/profile.toml does not exist. Create that box profile for the " +
-        "runtime, or remove its box.version, then retry.",
+      'runtime "second" has no box profile: .box/second/local/profile.toml does not exist. ' +
+        "A Box project supports only box runtimes, and each runtime needs its own box profile. " +
+        "Add .box/second/local/profile.toml, or remove the runtime from agentcore.json and add " +
+        "it with agentcore add runtime, which writes the profile, then retry.",
     );
     expect(box.calls).toEqual([]);
   });

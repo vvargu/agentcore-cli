@@ -331,6 +331,41 @@ const userTarget = (name: string, endpoint: string, rest: object = {}) => ({
   ...rest,
 });
 
+describe("build of a Box project supports only box runtimes", () => {
+  test("stops before it writes anything when a second runtime has no profile.toml", async () => {
+    const { manager, root } = await strandsProject();
+    const project = (await manager.resolve({ filePath: root })) as Project;
+    await drain(
+      manager.addResource(project, {
+        resourceType: "runtime",
+        resourceConfig: { name: "second", language: "Python", protocol: "HTTP" },
+      } as never),
+    );
+    await rm(path(root, ".box/second/local/profile.toml"));
+    const before = await text(root, SPEC);
+
+    await expect(build(manager, root)).rejects.toThrow(
+      'runtime "second" has no box profile: .box/second/local/profile.toml does not exist. ' +
+        "A Box project supports only box runtimes, and each runtime needs its own box profile. " +
+        "Add .box/second/local/profile.toml, or remove the runtime from agentcore.json and add " +
+        "it with agentcore add runtime, which writes the profile, then retry.",
+    );
+    expect(await text(root, SPEC)).toBe(before);
+  });
+
+  test("stops for a runtime with build ContainerLocal, which would run its agent with no box", async () => {
+    const { manager, root } = await strandsProject();
+    const spec = JSON.parse(await text(root, SPEC));
+    Object.assign(spec.runtimes[0], { build: "ContainerLocal", dockerfile: "Dockerfile" });
+    await writeFile(path(root, SPEC), JSON.stringify(spec, undefined, 2));
+
+    await expect(build(manager, root)).rejects.toThrow(
+      'runtime "agent_python_strands" has build ContainerLocal, but a Box project supports only ' +
+        "box runtimes",
+    );
+  });
+});
+
 describe("build writes the Box network of the box profile", () => {
   test("gives each host Box allows a target, and routes it through the gateway on the Runtime", async () => {
     const { manager, root, counter, box } = await strandsProject({

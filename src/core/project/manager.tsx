@@ -96,7 +96,11 @@ import {
   startsInBoxOnCodeZip,
 } from "./templates/boxProfile";
 import { defaultLogTargetNotice } from "./runtimeProfile/rules/additions";
-import { assertRuntimeV2RegionSupported, validateBoxRuntimes } from "./boxValidation";
+import {
+  assertBoxProjectRuntimes,
+  assertRuntimeV2RegionSupported,
+  validateBoxRuntimes,
+} from "./boxValidation";
 import { BOX_INSTALL_HINT, BOX_RELEASE } from "./backends/boxRelease";
 import { getRuntimeTemplateResolver } from "./templates/runtime";
 import {
@@ -1812,10 +1816,12 @@ export class FsProjectManager implements ProjectManager {
     // Half-written project files from an interrupted `agentcore migrate` must not
     // be synced or synthesized; build has no target, so only that state stops it.
     await assertNoPendingMigration(project.rootPath);
+    // A Box project supports only box runtimes, so stop before the sync rewrites agentcore.json.
+    assertBoxProjectRuntimes(project.spec, project.rootPath);
     const synced = await this.syncRuntimeBuilds(project, { purpose: "deploy" });
     for (const message of synced.messages) yield { type: "step", message };
     // Every runtime of a Box project runs in a box, so stop before anything is written.
-    validateBoxRuntimes(synced.project.spec);
+    validateBoxRuntimes(synced.project.spec, project.rootPath);
     // The region build writes the Box gateway's `bedrock` and `agentcore` targets and the
     // AgentCore Runtime profiles for: --region, else AWS_REGION, AWS_DEFAULT_REGION, the AWS config
     // file, then DEFAULT_REGION. Deploy uses its target's region instead.
@@ -2063,13 +2069,15 @@ export class FsProjectManager implements ProjectManager {
 
     // Box runs only on AgentCore Runtime V2, so stop before the sync rewrites agentcore.json.
     assertRuntimeV2RegionSupported(project.spec, target);
+    // A Box project supports only box runtimes, so stop before the sync rewrites agentcore.json.
+    assertBoxProjectRuntimes(project.spec, project.rootPath);
 
     // Synth reads agentcore.json, so it is brought up to date with the code
     // first; only once the target is known, so a bad --target rewrites nothing.
     const synced = await this.syncRuntimeBuilds(project, { purpose: "deploy" });
     for (const message of synced.messages) yield { type: "step", message };
     // Every runtime of a Box project runs in a box, so stop before anything is written.
-    validateBoxRuntimes(synced.project.spec);
+    validateBoxRuntimes(synced.project.spec, project.rootPath);
     const boxed = await this.applyBoxNetwork(synced.project, "deploy", target.region);
     yield* boxed.events;
     project = boxed.project;
@@ -2721,6 +2729,16 @@ function boxRuntimeInput(
       `cannot add runtime '${config.name}' to a Box project: every runtime of a Box project ` +
         "runs in a box, and add runtime adds a box runtime only as a Python CodeZip agent. Add " +
         "it with --language python.",
+    );
+  }
+  // add runtime writes a CodeZip box runtime, whose start.py starts box. A Dockerfile of the
+  // user's own does not start box, so its image would run the agent with no box.
+  if ((config.build !== undefined && config.build !== "CodeZip") || config.dockerfile) {
+    throw new InputValidationError(
+      `cannot add runtime '${config.name}' to a Box project with a container build config: a ` +
+        "Box project supports only box runtimes, and add runtime adds a box runtime only as a " +
+        "Python CodeZip agent. Remove build and dockerfile from --build-config, or create the " +
+        "agent from the agent-python-strands-box-container template, whose image starts box.",
     );
   }
   const gateway = boxGatewayName(config.name);

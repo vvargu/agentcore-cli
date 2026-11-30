@@ -1219,6 +1219,39 @@ describe("gateway targets in a Box project", () => {
     expect(existsSync(join(project.rootPath, ".box", "search"))).toBe(false);
   });
 
+  test.each([
+    ["ContainerLocal", { build: "ContainerLocal", dockerfile: "./Dockerfile" }],
+    ["Container", { build: "Container", dockerfile: "./Dockerfile" }],
+  ])(
+    "add runtime refuses a %s build config in a Box project, and changes nothing",
+    async (_, buildConfig) => {
+      const manager = subject();
+      const project = await createdProject(manager);
+      await writeFile(join(project.rootPath, "Dockerfile"), "FROM python:3.13\n");
+      const before = await specText(project);
+
+      const add = drain(
+        manager.addResource(project, {
+          resourceType: "runtime",
+          resourceConfig: { name: "local", language: "Python", protocol: "HTTP", ...buildConfig },
+        } as never),
+      );
+
+      await expect(add).rejects.toThrow(
+        new InputValidationError(
+          "cannot add runtime 'local' to a Box project with a container build config: a Box " +
+            "project supports only box runtimes, and add runtime adds a box runtime only as a " +
+            "Python CodeZip agent. Remove build and dockerfile from --build-config, or create " +
+            "the agent from the agent-python-strands-box-container template, whose image " +
+            "starts box.",
+        ),
+      );
+      expect(await specText(project)).toBe(before);
+      expect(existsSync(join(project.rootPath, "app", "local"))).toBe(false);
+      expect(existsSync(join(project.rootPath, ".box", "local"))).toBe(false);
+    },
+  );
+
   test("add runtime refuses a name whose Box gateway name is taken, and changes nothing", async () => {
     const manager = subject();
     const project = await createdProject(manager);

@@ -3,12 +3,18 @@
  * agent with no box. The runtime sync asks the sync rules before it writes agentcore.json, and
  * build and deploy call {@link validateBoxRuntimes} before they read the box profiles.
  */
+import { existsSync } from "node:fs";
 import { ProjectStateError, RegionUnsupportedFeatureError } from "../../errors/errors";
 import { isBoxProject, type ProjectSpec } from "../../projectSchemas/project";
 import { supportsRuntimeV2 } from "../partition";
 import { BOX_PLATFORM_VERSION, type ProjectRuntime } from "../../projectSchemas/runtime";
 import { BOX_RELEASE } from "./backends/boxRelease";
-import { BOX_CODEZIP_ENTRYPOINT, runsInBox } from "./templates/boxProfile";
+import {
+  BOX_CODEZIP_ENTRYPOINT,
+  boxLocalProfileFile,
+  boxLocalProfilePath,
+  runsInBox,
+} from "./templates/boxProfile";
 
 /** The box template whose image starts box itself, for a runtime that needs a container build. */
 const BOX_CONTAINER_TEMPLATE = "agent-python-strands-box-container";
@@ -93,12 +99,68 @@ export function assertBoxCodeZipRuntimesStartBox(spec: ProjectSpec): void {
 }
 
 /**
- * The checks build and deploy run on the synced `spec`, before they read the box profiles or
- * write anything: every runtime of a Box project has `box.version`, and each CodeZip one starts
- * box.
+ * Throws for a runtime of a Box project with build ContainerLocal. Build and deploy stage box only
+ * into a CodeZip folder or a Container build, so the image of a ContainerLocal runtime would run
+ * its agent with no box.
  */
-export function validateBoxRuntimes(spec: ProjectSpec): void {
+export function assertNoBoxContainerLocal(spec: ProjectSpec): void {
+  if (!isBoxProject(spec)) return;
+  const local = spec.runtimes.find(({ build }) => build === "ContainerLocal");
+  if (local === undefined) return;
+  throw new ProjectStateError(
+    `runtime "${local.name}" has build ContainerLocal, but a Box project supports only box ` +
+      "runtimes, and a ContainerLocal image runs its agent with no box. Set " +
+      `"build": "CodeZip", or create the agent from the ${BOX_CONTAINER_TEMPLATE} template, ` +
+      "whose image starts box, then retry.",
+  );
+}
+
+/**
+ * Throws, with one line for each runtime, when a runtime that runs in a box has no local box
+ * profile `.box/<runtime>/local/profile.toml`. Box runs the agent from that profile, and build
+ * derives the AgentCore Runtime profile from it. `agentcore create` and `agentcore add runtime`
+ * write it, but a runtime that the user adds to agentcore.json by hand has none.
+ */
+export function assertBoxRuntimesHaveProfiles(
+  projectRoot: string,
+  runtimes: readonly Pick<ProjectRuntime, "name">[],
+): void {
+  const missing = runtimes.filter(
+    ({ name }) => !existsSync(boxLocalProfilePath(projectRoot, name)),
+  );
+  if (missing.length === 0) return;
+  throw new ProjectStateError(
+    missing
+      .map(
+        ({ name }) =>
+          `runtime "${name}" has no box profile: ${boxLocalProfileFile(name)} does not exist. ` +
+          "A Box project supports only box runtimes, and each runtime needs its own box profile. " +
+          `Add ${boxLocalProfileFile(name)}, or remove the runtime from agentcore.json and add ` +
+          "it with agentcore add runtime, which writes the profile, then retry.",
+      )
+      .join("\n"),
+  );
+}
+
+/**
+ * The checks build and deploy run before the runtime sync writes agentcore.json: a Box project
+ * supports only box runtimes, so each runtime has `box.version`, a build that starts box, and its
+ * own local box profile in `projectRoot`.
+ */
+export function assertBoxProjectRuntimes(spec: ProjectSpec, projectRoot: string): void {
+  if (!isBoxProject(spec)) return;
+  assertNoBoxContainerLocal(spec);
   assertBoxRuntimesHaveBoxVersion(spec);
+  assertBoxRuntimesHaveProfiles(projectRoot, spec.runtimes);
+}
+
+/**
+ * The checks build and deploy run on the synced `spec`, before they read the box profiles or
+ * write anything: the checks of {@link assertBoxProjectRuntimes}, and each CodeZip box runtime
+ * starts box.
+ */
+export function validateBoxRuntimes(spec: ProjectSpec, projectRoot: string): void {
+  assertBoxProjectRuntimes(spec, projectRoot);
   assertBoxCodeZipRuntimesStartBox(spec);
 }
 
